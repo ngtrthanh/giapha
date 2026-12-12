@@ -1,0 +1,94 @@
+name: Deploy Cloudflare
+
+# Chạy khi đẩy code lên main, hoặc bấm tay: Actions -> Deploy Cloudflare -> Run workflow
+on:
+  push:
+    branches: [main, claude/deploy-cloudflare]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+      # Không bắt buộc: để trống thì workflow tự tìm qua API bằng token
+      CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+      CF_ZONE_ID: ${{ vars.CF_ZONE_ID }}
+      DOMAIN: ${{ vars.DOMAIN || 'giapha.hpradar.com' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Kiểm tra secret
+        run: |
+          [ -n "$CF_API_TOKEN" ] || { echo "::error::Thiếu secret CF_API_TOKEN (Settings -> Secrets and variables -> Actions)"; exit 1; }
+          [ -n "$ADMIN_KEY" ]    || { echo "::error::Thiếu secret ADMIN_KEY"; exit 1; }
+
+      - name: Tìm Account ID và Zone ID
+        run: |
+          api() { curl -s -H "Authorization: Bearer $CF_API_TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          if [ -z "$CF_ACCOUNT_ID" ]; then
+            CF_ACCOUNT_ID=$(api "/accounts?per_page=50" | jq -r '.result[0].id // empty')
+            [ -n "$CF_ACCOUNT_ID" ] || { echo "::error::Không tìm được Account ID. Đặt biến CF_ACCOUNT_ID trong Actions variables."; exit 1; }
+          fi
+          # Zone = 2 phần cuối của domain (giapha.hpradar.com -> hpradar.com)
+          ZONE_NAME=$(echo "$DOMAIN" | awk -F. '{print $(NF-1)"."$NF}')
+          if [ -z "$CF_ZONE_ID" ] && [ -n "$DOMAIN" ]; then
+            CF_ZONE_ID=$(api "/zones?name=$ZONE_NAME" | jq -r '.result[0].id // empty')
+            [ -n "$CF_ZONE_ID" ] || echo "::warning::Không tìm được Zone ID của $ZONE_NAME (token thiếu quyền Zone:Read?). Sẽ deploy lên pages.dev, không gắn domain."
+          fi
+          echo "CF_ACCOUNT_ID=$CF_ACCOUNT_ID" >> "$GITHUB_ENV"
+          echo "CF_ZONE_ID=$CF_ZONE_ID"       >> "$GITHUB_ENV"
+          echo "Account: $CF_ACCOUNT_ID | Zone $ZONE_NAME: ${CF_ZONE_ID:-<không có>}"
+
+      - name: Tạo .env
+        run: |
+          umask 077
+          {
+            echo "CF_API_TOKEN=$CF_API_TOKEN"
+            echo "CF_ACCOUNT_ID=$CF_ACCOUNT_ID"
+            echo "CF_ZONE_ID=$CF_ZONE_ID"
+            echo "ADMIN_KEY=$ADMIN_KEY"
+            echo "WORKER_NAME=giapha-api"
+            echo "PAGES_PROJECT=giapha"
+            echo "D1_DB_NAME=giapha-db"
+            echo "R2_BUCKET=giapha-media"
+            if [ -n "$CF_ZONE_ID" ]; then echo "DOMAIN=$DOMAIN"; else echo "DOMAIN="; fi
+          } > .env
+
+      - name: Deploy (deploy.sh)
+        run: bash ./deploy.sh
+
+      - name: Bản ghi DNS cho domain
+        if: env.CF_ZONE_ID != ''
+        run: |
+          # Pages custom domain cần CNAME (proxied) trỏ về <project>.pages.dev.
+          # Chỉ tạo khi chưa có bản ghi nào cho tên này; cần quyền DNS:Edit, thiếu thì chỉ cảnh báo.
+          api() { curl -s -H "Authorization: Bearer $CF_API_TOKEN" -H "Content-Type: application/json" "$@"; }
+          BASE="https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/dns_records"
+          COUNT=$(api "$BASE?name=$DOMAIN" | jq -r '.result | length // 0')
+          if [ "$COUNT" = "0" ]; then
+            OUT=$(api -X POST "$BASE" -d "{\"type\":\"CNAME\",\"name\":\"$DOMAIN\",\"content\":\"giapha.pages.dev\",\"proxied\":true}")
+            if [ "$(echo "$OUT" | jq -r .success)" = "true" ]; then echo "Đã tạo CNAME $DOMAIN -> giapha.pages.dev"
+            else echo "::warning::Không tạo được CNAME: $(echo "$OUT" | jq -c .errors)"; fi
+          else
+            echo "Đã có bản ghi DNS cho $DOMAIN"
+          fi
+
+      - name: Kiểm tra site
+        run: |
+          URL="https://${DOMAIN}"; [ -n "$CF_ZONE_ID" ] || URL="https://giapha.pages.dev"
+          for i in 1 2 3 4 5 6; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' "$URL/" || true)
+            echo "$URL -> HTTP $CODE"; [ "$CODE" = "200" ] && break; sleep 20
+          done
+          echo "### Site: $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "Quản trị: $URL/admin.html" >> "$GITHUB_STEP_SUMMARY"
