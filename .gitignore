@@ -9,3 +9,6 @@ backup/
 _dong-bo.sql
 output/
 .playwright-cli/
+_dong-bo.toml
+_dong-bo-data.sql
+_dong-bo.file
