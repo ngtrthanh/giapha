@@ -8,6 +8,12 @@
   "main": "workers/api/index.js",
   "compatibility_date": "2025-01-01",
   "observability": { "enabled": true },
+  // Domain riêng nằm ở đây, nếu không mỗi lần deploy wrangler sẽ gỡ domain đặt trong dashboard
+  "routes": [{ "pattern": "giapha.hpradar.com", "custom_domain": true }],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Giữ biến đặt trong dashboard (ADMIN_KEY nên đặt dạng Secret — secret luôn được giữ)
+  "keep_vars": true,
   "assets": { "directory": "./public" },
   "d1_databases": [
     { "binding": "DB", "database_name": "giapha-db" }

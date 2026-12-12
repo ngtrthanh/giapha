@@ -1,6 +1,7 @@
 // workers/api/index.js — Gia Phả API
 import { dungDoThi, conChauPhuHe } from "../../public/assets/dothi.js";
 // Bindings: env.DB (D1), env.MEDIA (R2), env.ADMIN_KEY (secret)
+import SCHEMA from "../../schema.sql"; // wrangler nạp .sql dạng text (rule mặc định)
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -504,6 +505,21 @@ async function tinhLaiDoi(env, me, ghiNhatKy = false) {
   return sua.length;
 }
 
+// ── Tự tạo bảng khi D1 còn trống ─────────────────────────────────────────────
+// D1 do Workers Builds tự tạo nên rỗng; chạy schema.sql một lần (mỗi isolate kiểm tra 1 lần).
+// CSDL đã có bảng thì bỏ qua; nâng cấp cột cũ vẫn do migrations.sql/deploy.sh lo.
+let khoiTao = null;
+function khoiTaoCSDL(env) {
+  if (!khoiTao) khoiTao = (async () => {
+    const co = await env.DB.prepare(
+      `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cau_hinh'`).first();
+    if (co) return;
+    const cau = SCHEMA.replace(/--[^\n]*/g, "").split(";").map((x) => x.trim()).filter(Boolean);
+    await env.DB.batch(cau.map((x) => env.DB.prepare(x)));
+  })().catch((e) => { khoiTao = null; throw e; });
+  return khoiTao;
+}
+
 // ── Router ────────────────────────────────────────────────────────────────────
 export default {
   async fetch(request, env) {
@@ -515,6 +531,7 @@ export default {
 
     try {
       if (p === "/api/health") return json({ ok: true, luc: new Date().toISOString() });
+      await khoiTaoCSDL(env);
 
       if (p === "/api/dang-nhap" && m === "POST") {
         const b = await request.json().catch(() => ({}));
