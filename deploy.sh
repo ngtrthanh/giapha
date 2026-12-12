@@ -66,12 +66,12 @@ sed -e "s|__WORKER_NAME__|${WORKER_NAME}|g" \
 ok "wrangler.toml đã sinh"
 
 step 4 "Nạp schema vào D1"
-$WRANGLER d1 execute "$D1_DB_NAME" --file=schema.sql --remote --yes 2>&1 | tail -5
+$WRANGLER d1 execute "$D1_DB_NAME" --config wrangler.toml --file=schema.sql --remote --yes 2>&1 | tail -5
 # Nâng cấp cột cho CSDL cũ. Chạy TỪNG câu, bỏ qua lỗi:
 # wrangler dừng ở câu lỗi đầu tiên, mà "duplicate column" là lỗi bình thường khi chạy lại.
 while IFS= read -r sql; do
   [[ -z "${sql// }" || "$sql" == --* ]] && continue
-  $WRANGLER d1 execute "$D1_DB_NAME" --remote --yes --command "$sql" >/dev/null 2>&1 || true
+  $WRANGLER d1 execute "$D1_DB_NAME" --config wrangler.toml --remote --yes --command "$sql" >/dev/null 2>&1 || true
 done < migrations.sql
 ok "Schema đã nạp"
 
@@ -80,7 +80,7 @@ echo "$ADMIN_KEY" | $WRANGLER secret put ADMIN_KEY --name "$WORKER_NAME" 2>&1 | 
 ok "Secret đã đặt"
 
 step 6 "Deploy Worker"
-$WRANGLER deploy --name "$WORKER_NAME" 2>&1 | grep -E "(Deployed|workers.dev|Error)" | head -3
+$WRANGLER deploy --config wrangler.toml --name "$WORKER_NAME" 2>&1 | grep -E "(Deployed|workers.dev|Error)" | head -3
 WORKER_URL="https://${WORKER_NAME}.${CF_ACCOUNT_ID}.workers.dev"
 ok "Worker: $WORKER_URL"
 

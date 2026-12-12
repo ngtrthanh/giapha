@@ -1,0 +1,18 @@
+// Cấu hình cho Cloudflare Workers Builds (kết nối Git trong dashboard).
+// Một Worker phục vụ cả giao diện (public/) và API (/api/*), nên GOC_API = "" là đúng.
+// D1 và R2 không ghi ID: wrangler tự tạo/tự nối khi deploy.
+// deploy.sh không dùng file này: nó sinh wrangler.toml và gọi wrangler với --config wrangler.toml.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "giapha",
+  "main": "workers/api/index.js",
+  "compatibility_date": "2025-01-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": "./public" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "giapha-db" }
+  ],
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "giapha-media" }
+  ]
+}
